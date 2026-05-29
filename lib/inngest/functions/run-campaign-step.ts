@@ -1,0 +1,219 @@
+import { inngest } from '../client';
+import { createServiceClient } from '@/lib/supabase/server';
+import {
+  sendConnectionRequest,
+  sendLinkedInMessageByUrl,
+  sendEmail,
+} from '@/lib/unipile/linkedin';
+import { interpolate, leadVars } from '@/lib/utils/templates';
+import { HARD_LIMITS, DELAY_JITTER } from '@/lib/constants';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Core sequence executor. One event = run one step for one campaign lead.
+ * Enforces hard safety limits, pauses on reply/campaign-pause, and schedules
+ * the next step. Throttled per connected account to honor min action spacing.
+ */
+export const runCampaignStep = inngest.createFunction(
+  {
+    id: 'run-campaign-step',
+    retries: 3,
+    // Min spacing between actions on the same account (anti-ban).
+    throttle: {
+      key: 'event.data.accountId',
+      limit: 1,
+      period: `${Math.ceil(HARD_LIMITS.min_delay_between_actions_ms / 1000)}s`,
+    },
+    triggers: [{ event: 'campaign/step.run' }],
+  },
+  async ({ event, step }) => {
+    const { campaignLeadId, stepId } = event.data;
+    const supabase = createServiceClient();
+
+    // Embedded joins are cast through unknown: the FKs exist in the DB, but the
+    // hand-written Database type carries no Relationships for PostgREST to infer.
+    type AccountJoin = {
+      id: string;
+      account_id: string;
+      platform: string;
+      daily_connections_used: number;
+      daily_messages_used: number;
+      daily_connections_limit: number;
+      daily_messages_limit: number;
+    } | null;
+    type CampaignLeadJoined = {
+      id: string;
+      status: string;
+      replied_at: string | null;
+      lead: Record<string, string | null>;
+      campaign: {
+        id: string;
+        user_id: string;
+        status: string;
+        connected_account: AccountJoin;
+      } | null;
+    };
+
+    const { data: clRaw } = await supabase
+      .from('campaign_leads')
+      .select(
+        `*, lead:leads(*), campaign:campaigns(*, connected_account:connected_accounts(*))`
+      )
+      .eq('id', campaignLeadId)
+      .single();
+
+    const cl = clRaw as unknown as CampaignLeadJoined | null;
+    if (!cl) return { skipped: 'lead not found' };
+    // Stop conditions: replied, stopped, or campaign no longer active.
+    if (cl.status === 'replied' || cl.status === 'stopped') {
+      return { skipped: `status ${cl.status}` };
+    }
+
+    const campaign = cl.campaign;
+    if (!campaign || campaign.status !== 'active') {
+      return { skipped: `campaign ${campaign?.status}` };
+    }
+
+    const { data: campaignStep } = await supabase
+      .from('campaign_steps')
+      .select('*')
+      .eq('id', stepId)
+      .single();
+    if (!campaignStep) return { skipped: 'step not found' };
+
+    // Respect "only if no reply".
+    if (campaignStep.only_if_no_reply && cl.replied_at) {
+      return { skipped: 'lead replied' };
+    }
+
+    const account = campaign.connected_account;
+    const lead = cl.lead as Record<string, string | null>;
+    const vars = leadVars(lead);
+    const message = interpolate(campaignStep.message_template, vars);
+
+    // --- Rate limiting (per-account daily + hard ceilings) ---
+    const isConnection = campaignStep.step_type === 'connection_request';
+    const isMessage =
+      campaignStep.step_type === 'linkedin_message' ||
+      campaignStep.step_type === 'email';
+
+    if (account && (isConnection || isMessage)) {
+      const connOver =
+        isConnection &&
+        (account.daily_connections_used >=
+          Math.min(account.daily_connections_limit, HARD_LIMITS.daily_connections_per_account));
+      const msgOver =
+        isMessage &&
+        (account.daily_messages_used >=
+          Math.min(account.daily_messages_limit, HARD_LIMITS.daily_messages_per_account));
+
+      if (connOver || msgOver) {
+        // Reschedule ~24h later (limits reset at midnight via cron).
+        await inngest.send({
+          name: 'campaign/step.run',
+          data: { campaignLeadId, stepId, accountId: account.account_id },
+          ts: Date.now() + DAY_MS,
+        });
+        return { rescheduled: 'daily limit reached' };
+      }
+    }
+
+    try {
+      if (campaignStep.step_type === 'connection_request') {
+        if (!account) throw new Error('No connected account');
+        if (!lead.linkedin_url) throw new Error('Lead has no LinkedIn URL');
+        await step.run('send-connection', () =>
+          sendConnectionRequest(account.account_id, lead.linkedin_url!, message)
+        );
+        await supabase
+          .from('connected_accounts')
+          .update({ daily_connections_used: account.daily_connections_used + 1 })
+          .eq('id', account.id);
+        await supabase
+          .from('campaign_leads')
+          .update({ status: 'connection_sent' })
+          .eq('id', campaignLeadId);
+      } else if (campaignStep.step_type === 'linkedin_message') {
+        if (!account) throw new Error('No connected account');
+        if (!lead.linkedin_url) throw new Error('Lead has no LinkedIn URL');
+        const chatId = await step.run('send-linkedin-message', () =>
+          sendLinkedInMessageByUrl(account.account_id, lead.linkedin_url!, message)
+        );
+        await supabase
+          .from('connected_accounts')
+          .update({ daily_messages_used: account.daily_messages_used + 1 })
+          .eq('id', account.id);
+        if (chatId) {
+          await supabase
+            .from('campaign_leads')
+            .update({ unipile_chat_id: chatId })
+            .eq('id', campaignLeadId);
+        }
+      } else if (campaignStep.step_type === 'email') {
+        if (!account) throw new Error('No connected email account');
+        if (!lead.email) throw new Error('Lead has no email');
+        const subject = interpolate(campaignStep.subject_template, vars) || '(no subject)';
+        await step.run('send-email', () =>
+          sendEmail({ accountId: account.account_id, to: lead.email!, subject, body: message })
+        );
+        await supabase
+          .from('connected_accounts')
+          .update({ daily_messages_used: account.daily_messages_used + 1 })
+          .eq('id', account.id);
+      }
+      // 'wait' and 'engage_profile' fall through (no send); delay handled below.
+
+      await supabase.from('step_executions').insert({
+        campaign_lead_id: campaignLeadId,
+        step_id: stepId,
+        status: 'sent',
+      });
+    } catch (err) {
+      await supabase.from('step_executions').insert({
+        campaign_lead_id: campaignLeadId,
+        step_id: stepId,
+        status: 'failed',
+        error_message: (err as Error).message,
+      });
+      throw err; // let Inngest retry
+    }
+
+    // --- Schedule next step ---
+    const { data: nextStep } = await supabase
+      .from('campaign_steps')
+      .select('*')
+      .eq('campaign_id', campaign.id)
+      .eq('step_order', campaignStep.step_order + 1)
+      .maybeSingle();
+
+    if (nextStep) {
+      const baseDelay = (nextStep.delay_days ?? 0) * DAY_MS;
+      const jitter = baseDelay * DELAY_JITTER * (Math.random() - 0.5);
+      const runAt = Date.now() + baseDelay + jitter;
+      await inngest.send({
+        name: 'campaign/step.run',
+        data: {
+          campaignLeadId,
+          stepId: nextStep.id,
+          accountId: account?.account_id,
+        },
+        ts: runAt,
+      });
+      await supabase
+        .from('campaign_leads')
+        .update({
+          current_step: nextStep.step_order,
+          next_step_at: new Date(runAt).toISOString(),
+        })
+        .eq('id', campaignLeadId);
+    } else {
+      await supabase
+        .from('campaign_leads')
+        .update({ status: 'completed' })
+        .eq('id', campaignLeadId);
+    }
+
+    return { ok: true, stepType: campaignStep.step_type };
+  }
+);
