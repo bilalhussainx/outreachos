@@ -115,7 +115,7 @@ type LeadsRow = {
   custom_fields: Json;
   created_at: string;
 }
-type LeadsInsert = {
+export type LeadsInsert = {
   id?: string;
   user_id: string;
   first_name?: string | null;
@@ -266,6 +266,22 @@ type Table<Row, Insert> = {
   Update: Partial<Insert>;
   Relationships: [];
 };
+
+// --- Convenience helpers for app code ---
+export type Tables<T extends keyof Database['public']['Tables']> =
+  Database['public']['Tables'][T]['Row'];
+export type TablesInsert<T extends keyof Database['public']['Tables']> =
+  Database['public']['Tables'][T]['Insert'];
+export type TablesUpdate<T extends keyof Database['public']['Tables']> =
+  Database['public']['Tables'][T]['Update'];
+
+export type Lead = Tables<'leads'>;
+export type Campaign = Tables<'campaigns'>;
+export type CampaignStep = Tables<'campaign_steps'>;
+export type CampaignLead = Tables<'campaign_leads'>;
+export type ConnectedAccount = Tables<'connected_accounts'>;
+export type InboxMessage = Tables<'inbox_messages'>;
+export type Profile = Tables<'profiles'>;
 
 export type Database = {
   public: {

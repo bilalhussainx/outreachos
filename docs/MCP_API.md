@@ -1,12 +1,28 @@
-# OutreachOS Public API + MCP Server (design)
+# OutreachOS: claude.ai Connector + Public API + MCP Server (design)
 
-> Goal: let people **programmatically run outreach** — from their own scripts,
-> from Zapier/n8n, or from an AI agent (Claude Code, etc.) that has our
-> instructions baked in. "Outreach-as-an-API."
+> **Product vision (confirmed):** OutreachOS is two co-equal surfaces over one
+> core — a Meet-Alfred-style **web UI** *and* a **claude.ai connector** (a remote
+> MCP server users add to Claude.ai to run outreach from inside a Claude
+> conversation). Plus a REST API for scripts/Zapier. "Outreach you can run from
+> a dashboard or just by talking to Claude."
 
-This is a **net-new feature on top of the CLAUDE.md plan**, best built after the
-core product works end-to-end (Phases 1–4). Captured here so it's designed, not
-bolted on.
+The connector is a **first-class deliverable**, not a deferred extra. The only
+way that's sane to build is a **shared service layer** that the UI route
+handlers, the REST API, and the MCP connector all call — so business logic and
+the safety limits (CLAUDE.md §14) are written once and enforced everywhere.
+We build that service layer starting in Phase 2 so it's free, not retrofitted.
+
+### claude.ai connector specifics
+- Claude.ai custom connectors are **remote MCP servers over Streamable HTTP with
+  OAuth**. Our `/api/mcp` endpoint must therefore support an OAuth
+  authorization-code flow (or Dynamic Client Registration) that maps a Claude.ai
+  user to an OutreachOS account, not just static API keys.
+- The MCP `initialize` result returns **server instructions** that make Claude
+  behave like a careful SDR (respect daily limits, never re-message someone who
+  replied, ≤300-char connection notes, pause on reply, prefer Calendly).
+- A user flow: add the OutreachOS connector in Claude.ai → OAuth consent →
+  "import these 50 leads and start a 3-step LinkedIn sequence" → Claude calls our
+  MCP tools → same engine the UI uses runs it.
 
 ---
 

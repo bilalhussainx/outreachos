@@ -127,10 +127,12 @@ create table public.inbox_messages (
 
 -- Helpful indexes for the access patterns the app relies on
 create index leads_user_id_idx on public.leads (user_id);
--- Partial unique index so CSV import can upsert onConflict (user_id, linkedin_url).
--- Partial (where linkedin_url is not null) because email-only leads have no URL.
-create unique index leads_user_linkedin_unique on public.leads (user_id, linkedin_url)
-  where linkedin_url is not null;
+-- Plain (non-partial) unique index so CSV import can upsert with
+-- ON CONFLICT (user_id, linkedin_url). It must be non-partial because PostgREST's
+-- onConflict cannot express a partial index's WHERE predicate. Email-only leads
+-- have linkedin_url = NULL, and Postgres treats NULLs as distinct, so multiple
+-- email-only leads for the same user do not collide.
+create unique index leads_user_linkedin_unique on public.leads (user_id, linkedin_url);
 create index campaigns_user_id_idx on public.campaigns (user_id);
 create index campaign_steps_campaign_idx on public.campaign_steps (campaign_id, step_order);
 create index campaign_leads_campaign_idx on public.campaign_leads (campaign_id);
