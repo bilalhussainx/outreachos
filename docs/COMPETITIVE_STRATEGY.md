@@ -112,8 +112,9 @@ Unipile per-account + per-use AI/enrichment. That's the cost moat.
 
 ---
 
-## 5. Next step to deepen this
+## 5. Deeper research
 
-This is grounded in published reviews. To go further we can scrape G2/Capterra/
-Trustpilot/Reddit at volume and tag complaints by frequency, then rank features
-by "reviews this would flip." Tracked as a follow-up in the build plan.
+See **`docs/COMPETITOR_REVIEW_RESEARCH.md`** for the full complaint-frequency
+analysis across 8 competitors (Meet Alfred, Apollo, Dripify, Dux-Soup, Waalaxy,
+Expandi, HeyReach, lemlist), tagged by how category-wide each complaint is and
+ranked into a feature priority list by "reviews this would flip."
