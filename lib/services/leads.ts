@@ -77,9 +77,14 @@ export function parseLeadsCsv(text: string): Partial<LeadsInsert>[] {
   return records.map(normalizeLead);
 }
 
-/** A lead is importable if we can reach the person somehow. */
+/**
+ * A lead is importable if we can reach the person (LinkedIn/email) OR it's a
+ * provider-sourced discovery lead carrying a prospect_id we can enrich later.
+ */
 export function isImportable(lead: Partial<LeadsInsert>): boolean {
-  return Boolean(lead.linkedin_url || lead.email);
+  if (lead.linkedin_url || lead.email) return true;
+  const cf = lead.custom_fields as { prospect_id?: string } | null | undefined;
+  return Boolean(cf && cf.prospect_id);
 }
 
 export interface UpsertResult {

@@ -30,9 +30,14 @@ export default async function LeadsPage({
             {total} {total === 1 ? "lead" : "leads"} in your database.
           </p>
         </div>
-        <Button asChild>
-          <Link href="/leads/import">Import leads</Link>
-        </Button>
+        <div className="flex gap-2">
+          <Button asChild variant="outline">
+            <Link href="/leads/search">Find leads</Link>
+          </Button>
+          <Button asChild>
+            <Link href="/leads/import">Import leads</Link>
+          </Button>
+        </div>
       </div>
 
       <form className="max-w-sm">
