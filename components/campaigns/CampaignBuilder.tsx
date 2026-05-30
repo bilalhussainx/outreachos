@@ -19,6 +19,7 @@ import {
   newStep,
   type DraftStep,
 } from "@/components/campaigns/SequenceBuilder";
+import { CAMPAIGN_TEMPLATES, getTemplate } from "@/lib/templates/campaign-templates";
 
 export interface AccountOption {
   id: string;
@@ -44,6 +45,23 @@ export function CampaignBuilder({
   const [steps, setSteps] = useState<DraftStep[]>([newStep()]);
   const [selectedLeads, setSelectedLeads] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+
+  function applyTemplate(id: string) {
+    const t = getTemplate(id);
+    if (!t) return;
+    setName(t.name);
+    setPlatform(t.platform);
+    setSteps(
+      t.steps.map((s) => ({
+        step_type: s.step_type,
+        delay_days: s.delay_days,
+        only_if_no_reply: s.only_if_no_reply,
+        message_template: s.message_template,
+        subject_template: s.subject_template ?? "",
+      }))
+    );
+    toast.success(`Loaded template: ${t.name}`);
+  }
 
   function toggleLead(id: string) {
     setSelectedLeads((prev) => {
@@ -106,6 +124,32 @@ export function CampaignBuilder({
 
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Start from a template</CardTitle>
+          <CardDescription>
+            Proven sequences — value-first, no price, soft CTA. Pick one to
+            prefill, then edit.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-2 sm:grid-cols-2">
+          {CAMPAIGN_TEMPLATES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => applyTemplate(t.id)}
+              className="rounded-md border p-3 text-left text-sm transition-colors hover:bg-muted"
+            >
+              <p className="font-medium">{t.name}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{t.goal}</p>
+              <p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
+                {t.platform} · {t.steps.length} steps
+              </p>
+            </button>
+          ))}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Basics</CardTitle>
