@@ -18,13 +18,35 @@ export function PricingTable({ currentPlan }: { currentPlan?: string }) {
   const [yearly, setYearly] = useState(true);
   const router = useRouter();
 
-  function choose(planId: string) {
+  const [loading, setLoading] = useState<string | null>(null);
+
+  async function choose(planId: string) {
     if (planId === "free") {
       router.push("/signup");
       return;
     }
-    // TODO: POST /api/billing/checkout once STRIPE_* keys are configured.
-    toast.info("Checkout opens once Stripe is connected. Plan + period saved.");
+    setLoading(planId);
+    try {
+      const res = await fetch("/api/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plan: planId,
+          period: yearly ? "yearly" : "monthly",
+        }),
+      });
+      if (res.status === 401) {
+        router.push("/signup?next=/pricing");
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Checkout failed");
+      window.location.href = data.url; // Stripe Checkout
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setLoading(null);
+    }
   }
 
   return (
@@ -91,14 +113,16 @@ export function PricingTable({ currentPlan }: { currentPlan?: string }) {
                 <Button
                   className="w-full"
                   variant={featured ? "default" : "outline"}
-                  disabled={isCurrent}
+                  disabled={isCurrent || loading === plan.id}
                   onClick={() => choose(plan.id)}
                 >
-                  {isCurrent
-                    ? "Current plan"
-                    : plan.id === "free"
-                      ? "Get started"
-                      : `Choose ${plan.name}`}
+                  {loading === plan.id
+                    ? "Opening…"
+                    : isCurrent
+                      ? "Current plan"
+                      : plan.id === "free"
+                        ? "Get started"
+                        : `Choose ${plan.name}`}
                 </Button>
               </CardContent>
             </Card>
