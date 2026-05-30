@@ -70,6 +70,6 @@ export async function middleware(request: NextRequest) {
 export const config = {
   // Run on everything except static assets and the auth callback.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|auth/callback|api/webhooks|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|auth/callback|api/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 };

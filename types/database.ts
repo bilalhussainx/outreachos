@@ -158,6 +158,30 @@ type EnrichmentCacheInsert = {
   enriched_at?: string;
 };
 
+// --- api_keys ---
+type ApiKeysRow = {
+  id: string;
+  user_id: string;
+  name: string | null;
+  key_hash: string;
+  key_prefix: string;
+  scopes: string[] | null;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+type ApiKeysInsert = {
+  id?: string;
+  user_id: string;
+  name?: string | null;
+  key_hash: string;
+  key_prefix: string;
+  scopes?: string[] | null;
+  created_at?: string;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+};
+
 // --- campaigns ---
 type CampaignsRow = {
   id: string;
@@ -319,6 +343,7 @@ export type Database = {
       step_executions: Table<StepExecutionsRow, StepExecutionsInsert>;
       inbox_messages: Table<InboxMessagesRow, InboxMessagesInsert>;
       enrichment_cache: Table<EnrichmentCacheRow, EnrichmentCacheInsert>;
+      api_keys: Table<ApiKeysRow, ApiKeysInsert>;
     };
     Views: { [_ in never]: never };
     Functions: {
