@@ -9,6 +9,16 @@ export interface UnipileProfile {
   name?: string;
 }
 
+/**
+ * Engage a profile: retrieving a user profile via Unipile performs a real
+ * profile visit (shows up as "viewed your profile") — a legitimate soft touch
+ * before a connection request. Returns whether it resolved.
+ */
+export async function engageProfile(accountId: string, linkedinUrl: string) {
+  const profile = await getProfile(accountId, linkedinUrl);
+  return { visited: !!profile, providerId: profile?.provider_id ?? null };
+}
+
 /** Resolve a LinkedIn URL to a Unipile profile (for the connected account). */
 export async function getProfile(accountId: string, linkedinUrl: string) {
   const data = await unipile.get<{ items?: UnipileProfile[] }>(

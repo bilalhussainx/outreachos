@@ -4,9 +4,16 @@ import {
   sendConnectionRequest,
   sendLinkedInMessageByUrl,
   sendEmail,
+  engageProfile,
 } from '@/lib/unipile/linkedin';
 import { interpolate, leadVars } from '@/lib/utils/templates';
 import { enrichLeadIfNeeded } from '@/lib/services/enrichment';
+import {
+  isWithinActiveHours,
+  nextActiveTime,
+  warmupDailyCap,
+  type ActiveHours,
+} from '@/lib/utils/scheduling';
 import { HARD_LIMITS, DELAY_JITTER } from '@/lib/constants';
 import type { Lead } from '@/types/database';
 
@@ -39,6 +46,7 @@ export const runCampaignStep = inngest.createFunction(
       id: string;
       account_id: string;
       platform: string;
+      connected_at: string | null;
       daily_connections_used: number;
       daily_messages_used: number;
       daily_connections_limit: number;
@@ -53,6 +61,7 @@ export const runCampaignStep = inngest.createFunction(
         id: string;
         user_id: string;
         status: string;
+        settings: { active_hours?: ActiveHours } | null;
         connected_account: AccountJoin;
       } | null;
     };
@@ -94,21 +103,43 @@ export const runCampaignStep = inngest.createFunction(
     const vars = leadVars(lead);
     const message = interpolate(campaignStep.message_template, vars);
 
-    // --- Rate limiting (per-account daily + hard ceilings) ---
     const isConnection = campaignStep.step_type === 'connection_request';
     const isMessage =
       campaignStep.step_type === 'linkedin_message' ||
       campaignStep.step_type === 'email';
+    const isEngage = campaignStep.step_type === 'engage_profile';
+    const isAction = isConnection || isMessage || isEngage;
 
+    // --- Active-hours / weekend gate (human-like timing, not detection evasion) ---
+    const activeHours = campaign.settings?.active_hours ?? null;
+    if (isAction && !isWithinActiveHours(new Date(), activeHours)) {
+      const ts = nextActiveTime(new Date(), activeHours);
+      await inngest.send({
+        name: 'campaign/step.run',
+        data: { campaignLeadId, stepId, accountId: account?.account_id },
+        ts,
+      });
+      await supabase
+        .from('campaign_leads')
+        .update({ next_step_at: new Date(ts).toISOString() })
+        .eq('id', campaignLeadId);
+      return { rescheduled: 'outside active hours' };
+    }
+
+    // --- Rate limiting (per-account daily + hard ceilings + warmup ramp) ---
     if (account && (isConnection || isMessage)) {
-      const connOver =
-        isConnection &&
-        (account.daily_connections_used >=
-          Math.min(account.daily_connections_limit, HARD_LIMITS.daily_connections_per_account));
-      const msgOver =
-        isMessage &&
-        (account.daily_messages_used >=
-          Math.min(account.daily_messages_limit, HARD_LIMITS.daily_messages_per_account));
+      const connCap = Math.min(
+        account.daily_connections_limit,
+        HARD_LIMITS.daily_connections_per_account,
+        warmupDailyCap(account.connected_at, account.daily_connections_limit)
+      );
+      const msgCap = Math.min(
+        account.daily_messages_limit,
+        HARD_LIMITS.daily_messages_per_account,
+        warmupDailyCap(account.connected_at, account.daily_messages_limit)
+      );
+      const connOver = isConnection && account.daily_connections_used >= connCap;
+      const msgOver = isMessage && account.daily_messages_used >= msgCap;
 
       if (connOver || msgOver) {
         // Reschedule ~24h later (limits reset at midnight via cron).
@@ -128,7 +159,7 @@ export const runCampaignStep = inngest.createFunction(
       const needs =
         campaignStep.step_type === 'email'
           ? { email: true }
-          : isConnection || campaignStep.step_type === 'linkedin_message'
+          : isConnection || campaignStep.step_type === 'linkedin_message' || isEngage
             ? { linkedin: true }
             : null;
       if (needs) {
@@ -182,8 +213,16 @@ export const runCampaignStep = inngest.createFunction(
           .from('connected_accounts')
           .update({ daily_messages_used: account.daily_messages_used + 1 })
           .eq('id', account.id);
+      } else if (campaignStep.step_type === 'engage_profile') {
+        // Soft touch: visit the profile (registers as "viewed your profile").
+        // No connection/message quota consumed.
+        if (!account) throw new Error('No connected account');
+        if (!linkedinUrl) throw new Error('Lead has no LinkedIn URL (enrichment failed)');
+        await step.run('engage-profile', () =>
+          engageProfile(account.account_id, linkedinUrl!)
+        );
       }
-      // 'wait' and 'engage_profile' fall through (no send); delay handled below.
+      // 'wait' falls through (no send); delay handled below.
 
       await supabase.from('step_executions').insert({
         campaign_lead_id: campaignLeadId,
