@@ -62,6 +62,45 @@ export const CAMPAIGN_TEMPLATES: CampaignTemplate[] = [
     ],
   },
   {
+    id: 'warm-engage-connect-message',
+    name: 'Warm LinkedIn: engage → connect → message → follow-up',
+    goal: 'Maximize accept + reply rate by warming the prospect before connecting.',
+    platform: 'linkedin',
+    description:
+      'Visit their profile first (a soft touch), then a personalized connection request the next day, a value message after they accept, and one follow-up. Stops on reply.',
+    placeholders: [CALENDLY],
+    steps: [
+      {
+        step_type: 'engage_profile',
+        delay_days: 0,
+        only_if_no_reply: false,
+        message_template: '',
+      },
+      {
+        step_type: 'connection_request',
+        delay_days: 1,
+        only_if_no_reply: false,
+        message_template:
+          "Hi {{first_name}}, I came across your work at {{company_name}} and really liked what you're building. Would love to connect.",
+      },
+      {
+        step_type: 'linkedin_message',
+        delay_days: 1,
+        only_if_no_reply: true,
+        message_template:
+          "Thanks for connecting, {{first_name}}! I help {{job_title}}s at companies like {{company_name}} ship AI automations that save real hours. Happy to share a couple of ideas specific to your setup — no pitch. Worth a look?",
+      },
+      {
+        step_type: 'linkedin_message',
+        delay_days: 3,
+        only_if_no_reply: true,
+        message_template:
+          "{{first_name}}, no worries if now's not the time. If it ever is, here's my calendar for a quick 15 min: " +
+          CALENDLY,
+      },
+    ],
+  },
+  {
     id: 'kairoslearn-counselor',
     name: 'KairosLearn — counselor outreach',
     goal: 'Get school/college counselors to try KairosLearn and set up student profiles.',
