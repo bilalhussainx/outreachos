@@ -50,7 +50,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   async function onSubmit(values: FormValues) {
     if (mode === "signup") {
-      const { error } = await supabase.auth.signUp({
+      const { data, error } = await supabase.auth.signUp({
         email: values.email,
         password: values.password,
         options: {
@@ -58,7 +58,15 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         },
       });
       if (error) return toast.error(error.message);
-      toast.success("Check your email to confirm your account.");
+      // If email confirmation is off (auto-confirm), signUp returns a live
+      // session — log straight in. Otherwise prompt to confirm via email.
+      if (data.session) {
+        toast.success("Account created.");
+        router.push(redirectTo);
+        router.refresh();
+      } else {
+        toast.success("Check your email to confirm your account.");
+      }
       return;
     }
 

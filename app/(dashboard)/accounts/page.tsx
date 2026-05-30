@@ -11,6 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ConnectButton } from "@/components/accounts/ConnectButton";
 import { UsageBar } from "@/components/accounts/UsageBar";
+import { SyncButton } from "@/components/accounts/SyncButton";
 
 export const dynamic = "force-dynamic";
 
@@ -54,12 +55,16 @@ export default async function AccountsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Connected accounts</h1>
-        <p className="text-sm text-muted-foreground">
-          Connect the accounts your campaigns send from. You log in on a secure
-          hosted page — we never see your password.
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Connected accounts</h1>
+          <p className="text-sm text-muted-foreground">
+            Connect the accounts your campaigns send from. You log in on a secure
+            hosted page — we never see your password. Already connected in Unipile?
+            Click Sync.
+          </p>
+        </div>
+        <SyncButton />
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">

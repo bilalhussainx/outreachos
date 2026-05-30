@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Platform } from '@/types/database';
+import { listUnipileAccounts } from '@/lib/unipile/accounts';
 
 type DB = SupabaseClient<Database>;
 
@@ -67,6 +68,36 @@ export async function upsertConnectedAccount(
 
   if (error) throw new Error(`Upsert account failed: ${error.message}`);
   return data;
+}
+
+/**
+ * Pull accounts from Unipile and record them for this user. This is the manual
+ * fallback for the hosted-auth webhook, which can't reach localhost in dev (and
+ * is the fix for "connected in Unipile but app still says Connect").
+ *
+ * In production the webhook maps each account to its owner via the hosted-auth
+ * `name` (= user_id). Here we claim Unipile accounts for the current user; for
+ * a single-tenant/dev setup that's correct. (Multi-tenant should prefer the
+ * webhook mapping and only claim accounts whose Unipile `name` matches userId.)
+ */
+export async function syncUnipileAccounts(supabase: DB, userId: string) {
+  const { items } = await listUnipileAccounts();
+  let synced = 0;
+  for (const acct of items ?? []) {
+    const platform = unipileTypeToPlatform(acct.type);
+    if (!platform) continue;
+    const email =
+      platform === 'gmail' && /@/.test(acct.name ?? '') ? acct.name : null;
+    await upsertConnectedAccount(supabase, {
+      userId,
+      platform,
+      accountId: acct.id,
+      accountName: acct.name ?? null,
+      accountEmail: email,
+    });
+    synced++;
+  }
+  return { synced };
 }
 
 export async function markAccountStatus(
