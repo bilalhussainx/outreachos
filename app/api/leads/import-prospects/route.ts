@@ -35,14 +35,39 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
   }
 
-  try {
-    const result = await upsertLeads(
-      supabase,
-      user.id,
-      parsed.data.leads as Partial<LeadsInsert>[],
-      'explorium'
+  const incoming = parsed.data.leads as Partial<LeadsInsert>[];
+
+  // Dedup: drop prospects the user already has (never re-import / re-pay).
+  const incomingIds = incoming
+    .map((l) => (l.custom_fields as { prospect_id?: string } | undefined)?.prospect_id)
+    .filter((x): x is string => Boolean(x));
+
+  let alreadyOwned = new Set<string>();
+  if (incomingIds.length) {
+    const { data: existing } = await supabase
+      .from('leads')
+      .select('pid:custom_fields->>prospect_id')
+      .eq('user_id', user.id)
+      .in('custom_fields->>prospect_id', incomingIds);
+    alreadyOwned = new Set(
+      (existing ?? [])
+        .map((r) => (r as { pid: string | null }).pid)
+        .filter((x): x is string => Boolean(x))
     );
-    return NextResponse.json(result);
+  }
+
+  const fresh = incoming.filter((l) => {
+    const pid = (l.custom_fields as { prospect_id?: string } | undefined)?.prospect_id;
+    return !pid || !alreadyOwned.has(pid);
+  });
+  const duplicatesSkipped = incoming.length - fresh.length;
+
+  try {
+    const result =
+      fresh.length > 0
+        ? await upsertLeads(supabase, user.id, fresh, 'explorium')
+        : { imported: 0, skipped: 0, ids: [] };
+    return NextResponse.json({ ...result, duplicatesSkipped });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }

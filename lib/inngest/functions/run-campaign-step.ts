@@ -6,7 +6,9 @@ import {
   sendEmail,
 } from '@/lib/unipile/linkedin';
 import { interpolate, leadVars } from '@/lib/utils/templates';
+import { enrichLeadIfNeeded } from '@/lib/services/enrichment';
 import { HARD_LIMITS, DELAY_JITTER } from '@/lib/constants';
+import type { Lead } from '@/types/database';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -46,7 +48,7 @@ export const runCampaignStep = inngest.createFunction(
       id: string;
       status: string;
       replied_at: string | null;
-      lead: Record<string, string | null>;
+      lead: Lead;
       campaign: {
         id: string;
         user_id: string;
@@ -88,7 +90,7 @@ export const runCampaignStep = inngest.createFunction(
     }
 
     const account = campaign.connected_account;
-    const lead = cl.lead as Record<string, string | null>;
+    const lead = cl.lead;
     const vars = leadVars(lead);
     const message = interpolate(campaignStep.message_template, vars);
 
@@ -119,12 +121,31 @@ export const runCampaignStep = inngest.createFunction(
       }
     }
 
+    // --- Just-in-time enrichment (cache-first; spends a credit only on miss) ---
+    let linkedinUrl = lead.linkedin_url;
+    let email = lead.email;
+    {
+      const needs =
+        campaignStep.step_type === 'email'
+          ? { email: true }
+          : isConnection || campaignStep.step_type === 'linkedin_message'
+            ? { linkedin: true }
+            : null;
+      if (needs) {
+        const enr = await step.run('enrich-lead', () =>
+          enrichLeadIfNeeded(supabase, campaign.user_id, lead, needs)
+        );
+        linkedinUrl = enr.linkedin_url;
+        email = enr.email;
+      }
+    }
+
     try {
       if (campaignStep.step_type === 'connection_request') {
         if (!account) throw new Error('No connected account');
-        if (!lead.linkedin_url) throw new Error('Lead has no LinkedIn URL');
+        if (!linkedinUrl) throw new Error('Lead has no LinkedIn URL (enrichment failed)');
         await step.run('send-connection', () =>
-          sendConnectionRequest(account.account_id, lead.linkedin_url!, message)
+          sendConnectionRequest(account.account_id, linkedinUrl!, message)
         );
         await supabase
           .from('connected_accounts')
@@ -136,9 +157,9 @@ export const runCampaignStep = inngest.createFunction(
           .eq('id', campaignLeadId);
       } else if (campaignStep.step_type === 'linkedin_message') {
         if (!account) throw new Error('No connected account');
-        if (!lead.linkedin_url) throw new Error('Lead has no LinkedIn URL');
+        if (!linkedinUrl) throw new Error('Lead has no LinkedIn URL (enrichment failed)');
         const chatId = await step.run('send-linkedin-message', () =>
-          sendLinkedInMessageByUrl(account.account_id, lead.linkedin_url!, message)
+          sendLinkedInMessageByUrl(account.account_id, linkedinUrl!, message)
         );
         await supabase
           .from('connected_accounts')
@@ -152,10 +173,10 @@ export const runCampaignStep = inngest.createFunction(
         }
       } else if (campaignStep.step_type === 'email') {
         if (!account) throw new Error('No connected email account');
-        if (!lead.email) throw new Error('Lead has no email');
+        if (!email) throw new Error('Lead has no email (enrichment failed)');
         const subject = interpolate(campaignStep.subject_template, vars) || '(no subject)';
         await step.run('send-email', () =>
-          sendEmail({ accountId: account.account_id, to: lead.email!, subject, body: message })
+          sendEmail({ accountId: account.account_id, to: email!, subject, body: message })
         );
         await supabase
           .from('connected_accounts')

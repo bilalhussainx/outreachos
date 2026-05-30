@@ -113,6 +113,7 @@ type LeadsRow = {
   source: string | null;
   tags: string[] | null;
   custom_fields: Json;
+  enriched_at: string | null;
   created_at: string;
 }
 export type LeadsInsert = {
@@ -131,8 +132,31 @@ export type LeadsInsert = {
   source?: string | null;
   tags?: string[] | null;
   custom_fields?: Json;
+  enriched_at?: string | null;
   created_at?: string;
 }
+
+// --- enrichment_cache ---
+type EnrichmentCacheRow = {
+  id: string;
+  user_id: string;
+  prospect_id: string;
+  linkedin_url: string | null;
+  email: string | null;
+  phone: string | null;
+  raw: Json;
+  enriched_at: string;
+};
+type EnrichmentCacheInsert = {
+  id?: string;
+  user_id: string;
+  prospect_id: string;
+  linkedin_url?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  raw?: Json;
+  enriched_at?: string;
+};
 
 // --- campaigns ---
 type CampaignsRow = {
@@ -294,6 +318,7 @@ export type Database = {
       campaign_leads: Table<CampaignLeadsRow, CampaignLeadsInsert>;
       step_executions: Table<StepExecutionsRow, StepExecutionsInsert>;
       inbox_messages: Table<InboxMessagesRow, InboxMessagesInsert>;
+      enrichment_cache: Table<EnrichmentCacheRow, EnrichmentCacheInsert>;
     };
     Views: { [_ in never]: never };
     Functions: {

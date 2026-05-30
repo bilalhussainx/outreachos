@@ -111,14 +111,41 @@ export function autocomplete(field: string, query: string) {
   );
 }
 
-/** Enrich prospects with contact info (emails/phones). COSTS CREDITS. */
-export function enrichContacts(prospectIds: string[]) {
-  return post<{ data?: Record<string, unknown>[] }>(
+// Verified response: { data: { professions_email, emails:[{address,type}],
+//   mobile_phone, phone_numbers:[{phone_number}] } }. COSTS CREDITS (~1/prospect).
+export interface ContactsEnrichResponse {
+  data?: {
+    professions_email?: string | null;
+    professional_email_status?: string | null;
+    emails?: { address: string; type?: string }[];
+    mobile_phone?: string | null;
+    phone_numbers?: { phone_number: string }[];
+  };
+}
+export function enrichContacts(prospectId: string) {
+  return post<ContactsEnrichResponse>(
     '/prospects/contacts_information/enrich',
-    prospectIds.length === 1
-      ? { prospect_id: prospectIds[0] }
-      : { prospect_ids: prospectIds }
+    { prospect_id: prospectId }
   );
+}
+
+// Verified response: { data: { linkedin, full_name, first_name, last_name,
+//   country_name, region_name, city, ... } }. COSTS CREDITS (~1/prospect).
+export interface ProfileEnrichResponse {
+  data?: {
+    linkedin?: string | null;
+    full_name?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    city?: string | null;
+    region_name?: string | null;
+    country_name?: string | null;
+  };
+}
+export function enrichProfile(prospectId: string) {
+  return post<ProfileEnrichResponse>('/prospects/profiles/enrich', {
+    prospect_id: prospectId,
+  });
 }
 
 export const explorium = {
@@ -126,5 +153,6 @@ export const explorium = {
   prospectsStats,
   autocomplete,
   enrichContacts,
+  enrichProfile,
   configured: () => Boolean(KEY),
 };
