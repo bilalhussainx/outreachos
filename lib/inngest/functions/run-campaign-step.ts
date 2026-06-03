@@ -38,6 +38,7 @@ export const runCampaignStep = inngest.createFunction(
   },
   async ({ event, step }) => {
     const { campaignLeadId, stepId } = event.data;
+    const attempt = event.data.attempt ?? 0;
     const supabase = createServiceClient();
 
     // Embedded joins are cast through unknown: the FKs exist in the DB, but the
@@ -192,9 +193,26 @@ export const runCampaignStep = inngest.createFunction(
       } else if (campaignStep.step_type === 'linkedin_message') {
         if (!account) throw new Error('No connected account');
         if (!linkedinUrl) throw new Error('Lead has no LinkedIn URL (enrichment failed)');
-        const chatId = await step.run('send-linkedin-message', () =>
-          sendLinkedInMessageByUrl(account.account_id, linkedinUrl!, message)
-        );
+        // You can't message someone until they accept the connection. If the
+        // send fails (likely "not connected yet"), wait a day and retry — up to
+        // a week — instead of failing the lead. This is the poll-based
+        // acceptance gate (works without webhooks).
+        let chatId: string | null = null;
+        try {
+          chatId = await step.run('send-linkedin-message', () =>
+            sendLinkedInMessageByUrl(account.account_id, linkedinUrl!, message)
+          );
+        } catch (sendErr) {
+          if (attempt < 6) {
+            await inngest.send({
+              name: 'campaign/step.run',
+              data: { campaignLeadId, stepId, accountId: account.account_id, attempt: attempt + 1 },
+              ts: Date.now() + DAY_MS,
+            });
+            return { rescheduled: 'awaiting connection acceptance', attempt: attempt + 1 };
+          }
+          throw sendErr; // give up after ~6 days
+        }
         await supabase
           .from('connected_accounts')
           .update({ daily_messages_used: account.daily_messages_used + 1 })
@@ -202,7 +220,7 @@ export const runCampaignStep = inngest.createFunction(
         if (chatId) {
           await supabase
             .from('campaign_leads')
-            .update({ unipile_chat_id: chatId })
+            .update({ unipile_chat_id: chatId, status: 'connected' })
             .eq('id', campaignLeadId);
         }
       } else if (campaignStep.step_type === 'email') {
