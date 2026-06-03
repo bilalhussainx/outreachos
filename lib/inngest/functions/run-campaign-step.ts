@@ -127,7 +127,9 @@ export const runCampaignStep = inngest.createFunction(
     }
 
     // --- Rate limiting (per-account daily + hard ceilings + warmup ramp) ---
-    if (account && (isConnection || isMessage)) {
+    // engage_profile is paced into the connection budget so launching a big
+    // list doesn't fire a burst of profile views (itself a LinkedIn flag).
+    if (account && (isConnection || isMessage || isEngage)) {
       const connCap = Math.min(
         account.daily_connections_limit,
         HARD_LIMITS.daily_connections_per_account,
@@ -138,7 +140,8 @@ export const runCampaignStep = inngest.createFunction(
         HARD_LIMITS.daily_messages_per_account,
         warmupDailyCap(account.connected_at, account.daily_messages_limit)
       );
-      const connOver = isConnection && account.daily_connections_used >= connCap;
+      const connOver =
+        (isConnection || isEngage) && account.daily_connections_used >= connCap;
       const msgOver = isMessage && account.daily_messages_used >= msgCap;
 
       if (connOver || msgOver) {
@@ -221,6 +224,12 @@ export const runCampaignStep = inngest.createFunction(
         await step.run('engage-profile', () =>
           engageProfile(account.account_id, linkedinUrl!)
         );
+        // Count the profile view against the daily connection budget so the
+        // funnel enters at the safe warmup rate, not in a burst.
+        await supabase
+          .from('connected_accounts')
+          .update({ daily_connections_used: account.daily_connections_used + 1 })
+          .eq('id', account.id);
       }
       // 'wait' falls through (no send); delay handled below.
 
